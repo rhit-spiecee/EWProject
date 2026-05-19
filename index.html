@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8"/>
+    <title>Bluebeam Pro Engine | Enterprise Edition</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg: #0b0c10; --surface: #1a1b23; --surface-bright: #242631; --accent: #4f8ef7;
+            --text: #e8eaf2; --text-dim: #8b90a8; --border: #2d2f3d; --green: #34d399; --amber: #fbbf24; --red: #f87171;
+        }
+        body { font-family: 'IBM Plex Sans', sans-serif; background: var(--bg); color: var(--text); margin: 0; font-size: 13px; display: flex; height: 100vh; overflow: hidden; }
+
+        /* Sidebar */
+        .sidebar { width: 320px; background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 20px; gap: 20px; }
+        .logo { font-weight: 700; font-size: 1.1rem; letter-spacing: -0.5px; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
+        .logo-box { width: 24px; height: 24px; background: var(--accent); border-radius: 4px; }
+
+        .setting-card { background: var(--surface-bright); padding: 16px; border-radius: 8px; border: 1px solid var(--border); }
+        .setting-card h4 { margin: 0 0 12px 0; font-size: 0.75rem; text-transform: uppercase; color: var(--text-dim); letter-spacing: 1px; }
+
+        /* Workspace */
+        .workspace { flex: 1; display: flex; flex-direction: column; background: var(--bg); position: relative; }
+        .viewer-header { padding: 12px 24px; background: var(--surface); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+        .canvas-container { flex: 1; overflow: auto; display: flex; justify-content: center; align-items: flex-start; padding: 40px; background: #000; }
+        canvas { background: white; box-shadow: 0 0 40px rgba(0,0,0,0.8); }
+
+        /* Data Panel */
+        .data-panel { height: 300px; background: var(--surface); border-top: 1px solid var(--border); overflow-y: auto; }
+        table { width: 100%; border-collapse: collapse; }
+        th { position: sticky; top: 0; background: #222430; text-align: left; padding: 10px 16px; color: var(--text-dim); font-size: 0.65rem; text-transform: uppercase; }
+        td { padding: 10px 16px; border-bottom: 1px solid var(--border); }
+
+        /* Buttons & Inputs */
+        .btn { padding: 8px 14px; border-radius: 4px; border: none; cursor: pointer; font-weight: 600; font-size: 0.8rem; transition: 0.2s; }
+        .btn-primary { background: var(--accent); color: white; }
+        .btn-outline { background: transparent; color: var(--text); border: 1px solid var(--border); }
+        .input-dark { background: #000; border: 1px solid var(--border); color: #fff; padding: 8px; border-radius: 4px; width: 100%; font-family: 'IBM Plex Mono'; }
+
+        #logWindow { font-family: 'IBM Plex Mono'; font-size: 0.7rem; color: var(--green); height: 100px; overflow-y: auto; background: #000; padding: 10px; border-radius: 4px; line-height: 1.4; }
+    </style>
+</head>
+<body>
+
+<aside class="sidebar">
+    <div class="logo"><div class="logo-box"></div> BLUEBEAM<span style="color:var(--accent)">PRO</span></div>
+
+    <div class="setting-card">
+        <h4>1. Document Input</h4>
+        <button class="btn btn-primary" style="width:100%" onclick="document.getElementById('fileInput').click()">Upload PDF</button>
+        <input type="file" id="fileInput" accept=".pdf" style="display:none" onchange="handleFiles(this.files)">
+    </div>
+
+    <div class="setting-card">
+        <h4>2. Financials</h4>
+        <label style="font-size: 11px; color:var(--text-dim); margin-bottom:5px; display:block;">Unit Cost ($/LF or $/EA)</label>
+        <input type="number" id="costInput" class="input-dark" value="0.00" step="0.10" onchange="renderData()">
+    </div>
+
+    <div class="setting-card">
+        <h4>3. Session Logs</h4>
+        <div id="logWindow">Engine offline.</div>
+    </div>
+
+    <div style="margin-top:auto">
+        <button class="btn btn-outline" style="width:100%" onclick="downloadXLSX()">Export XLSX</button>
+    </div>
+</aside>
+
+<main class="workspace">
+    <div class="viewer-header">
+        <div id="pageInfo">Ready to Analyze</div>
+        <div style="display:flex; gap:10px;">
+            <button class="btn btn-outline" onclick="changePage(-1)">Previous</button>
+            <button class="btn btn-outline" onclick="changePage(1)">Next</button>
+        </div>
+        <div style="font-weight:700; color:var(--green)">Project Estimate: <span id="totalCostDisplay">$0.00</span></div>
+    </div>
+
+    <div class="canvas-container">
+        <canvas id="pdfCanvas"></canvas>
+    </div>
+
+    <div class="data-panel">
+        <table>
+            <thead>
+            <tr>
+                <th>Type</th>
+                <th>Subject / Layer</th>
+                <th>Markup Author</th>
+                <th>Quantity</th>
+                <th>Unit</th>
+                <th>Ext. Cost</th>
+            </tr>
+            </thead>
+            <tbody id="qBody"></tbody>
+        </table>
+    </div>
+</main>
+
+<script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    let dataStore = [];
+    let currentPdf = null;
+    let currentPageNum = 1;
+
+    function log(msg, color = 'var(--green)') {
+        const win = document.getElementById('logWindow');
+        win.innerHTML += `<div style="color:${color}">> ${msg}</div>`;
+        win.scrollTop = win.scrollHeight;
+    }
+
+    async function handleFiles(files) {
+        if (!files.length) return;
+        dataStore = [];
+        const arrayBuffer = await files[0].arrayBuffer();
+
+        try {
+            currentPdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+            log(`Loaded: ${files[0].name}`);
+            currentPageNum = 1;
+            await processPage(currentPageNum);
+            renderData();
+        } catch (e) {
+            log(`Error: ${e.message}`, 'var(--red)');
+        }
+    }
+
+    async function changePage(dir) {
+        if (!currentPdf) return;
+        let next = currentPageNum + dir;
+        if (next > 0 && next <= currentPdf.numPages) {
+            currentPageNum = next;
+            await processPage(currentPageNum);
+            renderData();
+        }
+    }
+
+    async function processPage(num) {
+        const page = await currentPdf.getPage(num);
+        const scale = 1.5;
+        const viewport = page.getViewport({ scale });
+        const canvas = document.getElementById('pdfCanvas');
+        const context = canvas.getContext('2d');
+        canvas.height = viewport.height;
+        canvas.width = viewport.width;
+
+        document.getElementById('pageInfo').innerText = `Sheet: ${num} / ${currentPdf.numPages}`;
+
+        // Render PDF Background
+        await page.render({ canvasContext: context, viewport }).promise;
+
+        // ── TRACK 1: ANNOTATION EXTRACTION (LIVE) ──
+        const annots = await page.getAnnotations();
+
+        if (annots.length === 0) {
+            log(`Page ${num}: No Live Markups found. This page may be flattened.`, 'var(--amber)');
+        } else {
+            log(`Page ${num}: Extracted ${annots.length} Bluebeam annotations.`);
+        }
+
+        // Clear page-specific data before re-parsing
+        dataStore = dataStore.filter(d => d.page !== num);
+
+        annots.forEach(ann => {
+            const subject = ann.subject || 'Uncategorized';
+            const label = ann.title || 'N/A'; // "Title" is often the Author in Bluebeam
+            const contents = ann.contents || '';
+
+            // Check for measurements in subject or content
+            const m = parseMeasurement(`${subject} ${contents}`);
+
+            if (m) {
+                dataStore.push({
+                    type: 'LIVE',
+                    subject,
+                    author: label,
+                    qty: m.val,
+                    unit: m.unit,
+                    page: num
+                });
+            } else if (ann.subtype === 'Stamp' || subject.toLowerCase().includes('count')) {
+                dataStore.push({
+                    type: 'COUNT',
+                    subject: subject || 'Fixture',
+                    author: label,
+                    qty: 1,
+                    unit: 'EA',
+                    page: num
+                });
+            }
+        });
+    }
+
+    function parseMeasurement(str) {
+        if (!str) return null;
+        // Supports: 12'-6", 10.5 LF, 100 SF, etc.
+        const re = /(\d+['′](?:-?\d+(?:\.\d+)?)?["\″]?)|(\d+(?:\.\d+)?)\s*(LF|SF|SQ|FT|M)/i;
+        const m = str.match(re);
+
+        if (!m) return null;
+
+        if (m[1]) {
+            const parts = m[1].split(/['′]/);
+            const ft = parseFloat(parts[0]);
+            const inch = parseFloat(parts[1] || 0) / 12;
+            return { val: +(ft + inch).toFixed(2), unit: 'FT' };
+        } else {
+            return { val: parseFloat(m[2]), unit: (m[3] || 'FT').toUpperCase() };
+        }
+    }
+
+    function renderData() {
+        const body = document.getElementById('qBody');
+        const unitCost = parseFloat(document.getElementById('costInput').value) || 0;
+        body.innerHTML = '';
+        let grandTotalCost = 0;
+
+        dataStore.forEach(d => {
+            const extCost = d.qty * unitCost;
+            grandTotalCost += extCost;
+
+            body.innerHTML += `<tr>
+                <td><span style="color:var(--accent); font-weight:700">${d.type}</span></td>
+                <td>${d.subject}</td>
+                <td style="color:var(--text-dim)">${d.author}</td>
+                <td style="font-family:'IBM Plex Mono'; font-weight:600">${d.qty.toLocaleString()}</td>
+                <td>${d.unit}</td>
+                <td style="color:var(--green)">$${extCost.toLocaleString(undefined, {minimumFractionDigits: 2})}</td>
+            </tr>`;
+        });
+
+        document.getElementById('totalCostDisplay').innerText = `$${grandTotalCost.toLocaleString(undefined, {minimumFractionDigits: 2})}`;
+    }
+
+    function downloadXLSX() {
+        if (!dataStore.length) return alert("No data to export!");
+        const ws = XLSX.utils.json_to_sheet(dataStore);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, "Takeoff");
+        XLSX.writeFile(wb, "Bluebeam_Pro_Export.xlsx");
+    }
+</script>
+</body>
+</html>
